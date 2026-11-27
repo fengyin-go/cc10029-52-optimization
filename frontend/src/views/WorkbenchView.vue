@@ -28,6 +28,26 @@
       </span>
     </p>
 
+    <form v-if="meta.key === 'exam_analysis'" class="filter-bar" data-testid="threshold-panel" @submit.prevent="submitCorrection">
+      <label class="filter-item">
+        <span>班级</span>
+        <input v-model="correction.className" data-testid="correction-class" placeholder="如：平行班一组" />
+      </label>
+      <label class="filter-item">
+        <span>更正后阈值</span>
+        <input v-model="correction.threshold" data-testid="correction-threshold" placeholder="0~1，如 0.52" />
+      </label>
+      <button class="btn primary" data-testid="submit-correction" type="submit" :disabled="correcting">
+        {{ correcting ? '重算中…' : '更正阈值并重算' }}
+      </button>
+      <button class="btn ghost" data-testid="load-history" type="button" @click="loadHistory">
+        回查改进建议
+      </button>
+      <span v-if="correctionMessage" class="status-legend" data-testid="correction-message">
+        {{ correctionMessage }}
+      </span>
+    </form>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -70,6 +90,34 @@
       </tbody>
     </table>
 
+    <div v-if="meta.key === 'exam_analysis' && historyRows.length" class="modal-backdrop">
+      <div class="modal" data-testid="plan-history">
+        <h3>改进建议回查（按生成时的样本与阈值）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>建议</th><th>考试</th><th>班级来源</th><th>样本难度</th>
+              <th>适用阈值</th><th>建议状态</th><th>接手状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in historyRows" :key="item.plan_id">
+              <td>#{{ item.plan_id }}</td>
+              <td>{{ item.考试名称 }}</td>
+              <td>{{ item.班级来源 }}</td>
+              <td>{{ item.样本难度系数 }}</td>
+              <td>{{ item.适用阈值 }}</td>
+              <td>{{ item.建议状态 }}</td>
+              <td>{{ item.接手状态 }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="page-actions">
+          <button class="btn" data-testid="close-history" type="button" @click="historyRows = []">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
@@ -97,13 +145,16 @@
 import { computed, onMounted, ref } from 'vue'
 
 import {
+  correctThreshold,
   createEntry,
   downloadEntries,
   listEntries,
+  loadPlanHistory,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import type { PlanHistoryItem } from '@/api/backend-service'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -114,6 +165,10 @@ const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
+const correcting = ref(false)
+const correctionMessage = ref('')
+const correction = ref({ className: '', threshold: '' })
+const historyRows = ref<PlanHistoryItem[]>([])
 const createValues = ref<Record<string, string>>({})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
@@ -141,6 +196,34 @@ async function exportRows() {
     await downloadEntries(meta.key, filters.value)
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '导出失败'
+  }
+}
+
+async function submitCorrection() {
+  errorMessage.value = ''
+  correctionMessage.value = ''
+  if (!correction.value.className.trim() || !correction.value.threshold.trim()) {
+    errorMessage.value = '请填写班级和更正后的阈值'
+    return
+  }
+  correcting.value = true
+  try {
+    const result = await correctThreshold(correction.value.className, correction.value.threshold)
+    correctionMessage.value = result.说明 || `已按新阈值 ${result.新阈值} 重算`
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '阈值更正失败'
+  } finally {
+    correcting.value = false
+  }
+}
+
+async function loadHistory() {
+  errorMessage.value = ''
+  try {
+    historyRows.value = await loadPlanHistory(correction.value.className.trim())
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '改进建议回查失败'
   }
 }
 

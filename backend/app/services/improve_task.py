@@ -1,8 +1,14 @@
-"""诊改任务领域服务：任务分解、认领、执行、验收，含跨模块关联方案校验。"""
+"""诊改任务领域服务：任务分解、认领、执行、验收，含跨模块方案与教研组校验。"""
 from __future__ import annotations
 
 from typing import Any
 
+from app.domain.exam_plans import is_exam_plan, plan_class, review_block_reason
+from app.domain.exam_thresholds import (
+    EXAM_LOCK,
+    is_known_class_group,
+    normalize_class_name,
+)
 from app.services.base import BaseModuleService
 from app.services.cross_module import check_entity_status
 
@@ -18,22 +24,35 @@ class ImproveTaskService(BaseModuleService):
     NEGATIVE_ACTIONS = []
 
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        """创建诊改任务：承接方案引用必须是已审核通过的改进方案。"""
+        """创建诊改任务：方案须已审核通过，且执行人员只能接本班适用的建议。"""
         source_plan = str(values.get("承接方案", "") or "").strip()
+        executor = str(values.get("执行人员", "") or "").strip()
 
-        # 尝试解析方案ID引用
         if source_plan.startswith("plan:"):
             plan_id_str = source_plan.split(":", 1)[1]
-            try:
-                plan_id = int(plan_id_str)
-                check_entity_status(
-                    "improve_plan", plan_id, ["审核通过"],
+            with EXAM_LOCK:
+                plan = check_entity_status(
+                    "improve_plan", int(plan_id_str), ["审核通过"],
                     "诊改任务的承接方案"
                 )
-            except ValueError:
-                pass
+                if is_exam_plan(plan):
+                    block = review_block_reason(plan)
+                    if block:
+                        raise ValueError(f"诊改任务承接方案不可启动：{block}")
+                    self._require_class_executor(plan, executor)
 
         return super().create_entry(values)
+
+    @staticmethod
+    def _require_class_executor(plan: dict[str, Any], executor: str) -> None:
+        """教研组只能从适用班级的建议接任务，不能跨班承接。"""
+        class_name = plan_class(plan)
+        if executor and is_known_class_group(executor):
+            if normalize_class_name(executor) != class_name:
+                raise ValueError(
+                    f"诊改任务承接方案不可启动：建议只适用于{class_name}，"
+                    f"教研组「{executor}」不能跨班接任务"
+                )
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         """执行动作，含状态推进约束。"""

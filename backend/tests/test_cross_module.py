@@ -165,7 +165,7 @@ class TestReviewMeetingToTaskChain:
 
 
 class TestExamAnalysisToImprovePlanChain:
-    """链路5: 试卷→改进链 - 试卷分析发现薄弱点→触发改进方案"""
+    """链路5: 试卷→改进链 - 试卷分析按本班阈值发现薄弱点→触发改进方案"""
 
     def setup_method(self):
         clear_all()
@@ -176,6 +176,7 @@ class TestExamAnalysisToImprovePlanChain:
         analysis, _ = self.exam_svc.create_entry({
             "考试名称": "期末数据结构考试",
             "任课教师": "郑老师",
+            "班级": "平行班一组",
             "参考人数": "120",
             "难度系数": "0.72"
         })
@@ -184,7 +185,7 @@ class TestExamAnalysisToImprovePlanChain:
         # Step 2: 验证自动创建了改进方案
         plan_rows = store.rows("improve_plan")
         auto_plan = [r for r in plan_rows if str(r.get("关联反馈", "")).find(f"exam:{analysis['id']}") != -1]
-        assert len(auto_plan) >= 1, "难度系数>0.5时应自动创建改进方案"
+        assert len(auto_plan) >= 1, "难度系数高于本班适用阈值（一组0.50）时应自动创建改进方案"
 
 
 class TestQualityReportToReviewMeetingChain:
